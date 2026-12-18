@@ -23,6 +23,8 @@ The Heroes server must also be updated to a version exposing `/integrations/foun
 3. In Foundry's Actors sidebar, click **Heroes on Tap**. Enter your Heroes server URL and token.
 4. Choose a character. After later changes in Heroes, select it again to refresh the linked actor.
 
+To import several characters at once, choose a campaign under **Campaigns**. The preview lists which eligible characters will be created, updated, or skipped. A campaign DM can sync the full roster when their Foundry permissions allow it. The results list any failures. Before updates, Foundry downloads one JSON array containing the original actors. To restore one actor, save its entry as a separate JSON file and use that actor's Import Data command.
+
 Tokens remain in this browser tab's session storage, scoped to the world and Foundry user. Reconnect after closing the tab. **Disconnect Heroes** clears the local token; revoking it in Heroes invalidates all copies. Characters are available only if you own them or are their campaign DM. Shared-key Heroes installations act as one shared host account.
 
 Players need Foundry's Create Actor permission for their first import, and Owner permission to update an actor. A GM can instead import a campaign character and assign ownership to its player. No permission bypass or GM relay is used.

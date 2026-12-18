@@ -20,24 +20,33 @@ async function request(c,path){
  const data=await response.json().catch(()=>{throw Error('Server returned an unexpected response. Check reverse-proxy authentication rules.');});
  if(!response.ok)throw Error(data.error||'Import request failed.');return data;
 }
-async function sync(c,id,target){
+function linkedActor(c,id){
+ const matches=game.actors.filter(a=>{const link=a.getFlag(MODULE,'link');return link?.server===c.server&&link.id===id;});
+ if(matches.length>1)throw Error('Multiple linked actors found. Resolve the duplicate links first.');
+ return matches[0];
+}
+async function sync(c,id,target,{bulk=false,snapshot=target?.toObject()}={}){
+ if(linkedActor(c,id)!==target)throw Error('The linked actor changed. Reopen the importer and retry.');
  if(target&&!target.isOwner)throw Error('You need Owner permission on this actor.');
  const payload=await request(c,'characters/'+encodeURIComponent(id));
+ if(linkedActor(c,id)!==target)throw Error('The linked actor changed during import. Retry from the importer.');
  if(!target){
   if(!game.user.can('ACTOR_CREATE'))throw Error('Ask your GM to allow Create Actor, or have the GM import and assign the character first.');
   const data=payload.actor;delete data._stats;
   data.flags={[MODULE]:{link:{server:c.server,id,revision:payload.revision,slots:Object.keys(data.system.spells)}}};
   data.ownership={default:0,[game.user.id]:3};
-  const actor=await Actor.create(data,{keepId:true,keepEmbeddedIds:true});await actor.sheet.render({force:true});
+  const actor=await Actor.create(data,{keepId:true,keepEmbeddedIds:true});
+  if(!actor)throw Error('Foundry did not create the actor.');
+  if(bulk)return;
+  await actor.sheet.render({force:true});
   ui.notifications.info('Character imported from Heroes on Tap.');return;
  }
- const snapshot=target.toObject();
+
  const plan=planSync(snapshot,payload,c.server);
- const confirmed=await Dialog().confirm({window:{title:'Update '+target.name},content:`<p>Update character details, abilities, proficiencies, maximum HP, and maximum spell slots.</p><p>Imported items: ${plan.create.length} added, ${plan.update.length} updated, ${plan.remove.length} removed.</p><p>Current HP, spent slots, currency, existing item quantities and equipment state, effects, and Foundry-only items are preserved. Imported descriptions and attack definitions are refreshed.</p><p>A local JSON backup will be downloaded before changes begin.</p>`,rejectClose:false});
+ const confirmed=bulk||await Dialog().confirm({window:{title:'Update '+target.name},content:`<p>Update character details, abilities, proficiencies, maximum HP, and maximum spell slots.</p><p>Imported items: ${plan.create.length} added, ${plan.update.length} updated, ${plan.remove.length} removed.</p><p>Current HP, spent slots, currency, existing item quantities and equipment state, effects, and Foundry-only items are preserved. Imported descriptions and attack definitions are refreshed.</p><p>A local JSON backup will be downloaded before changes begin.</p>`,rejectClose:false});
  if(!confirmed)return;
  if(JSON.stringify(target.toObject())!==JSON.stringify(snapshot))throw Error('This actor changed while you reviewed the update. Open the importer again to review the latest changes.');
- const blob=URL.createObjectURL(new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json'}));
- const a=document.createElement('a');a.href=blob;a.download='heroes-backup-'+target.id+'-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(blob),10000);
+ if(!bulk)downloadBackup(snapshot,'heroes-backup-'+target.id+'-'+Date.now()+'.json');
  // Foundry document operations are not transactional; publish the revision last.
  const revision=plan.actor['flags.'+MODULE+'.link'];delete plan.actor['flags.'+MODULE+'.link'];
  try{
@@ -47,7 +56,50 @@ async function sync(c,id,target){
   if(plan.remove.length)await target.deleteEmbeddedDocuments('Item',plan.remove);
   await target.setFlag(MODULE,'link',revision);
  }catch(e){throw Error('Update stopped: '+e.message+'. Some changes may have applied. Retry the update or restore the downloaded backup.');}
- ui.notifications.info('Character updated from Heroes on Tap.');
+ if(!bulk)ui.notifications.info('Character updated from Heroes on Tap.');
+}
+function downloadBackup(data,filename){
+ const blob=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+ const a=document.createElement('a');a.href=blob;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(blob),10000);
+}
+async function syncCampaign(connection,campaign,characters){
+ const ready=[],skipped=[];
+ for(const character of characters.filter(c=>c.campaignId===campaign.id)){
+  try{
+   const target=linkedActor(connection,character.id);
+   if(target?!target.isOwner:!game.user.can('ACTOR_CREATE')){
+    throw Error(target?'Owner permission required':'Create Actor permission required');
+   }
+   ready.push({character,target,snapshot:target?.toObject()});
+  }catch(error){skipped.push(character.name+' · '+error.message);}
+ }
+ const list=entries=>'<ul>'+entries.map(text=>'<li>'+esc(text)+'</li>').join('')+'</ul>';
+ const content='<p>'+esc(campaign.name)+'</p>'+
+  list(ready.map(({character,target})=>(target?'Update ':'Create ')+character.name))+
+  (skipped.length?'<p>Skipped</p>'+list(skipped):'')+
+  '<p>Updates can remove items previously imported from Heroes. A single JSON file containing the original actors downloads before updates begin.</p>';
+ if(!ready.length){
+  await Dialog().prompt({window:{title:'No actors to import'},content,rejectClose:false});
+  return;
+ }
+ if(!await Dialog().confirm({window:{title:'Import campaign'},content,rejectClose:false}))return;
+ const backups=ready.flatMap(({snapshot})=>snapshot?[snapshot]:[]);
+ if(backups.length)downloadBackup(backups,'heroes-campaign-backup-'+Date.now()+'.json');
+ let created=0,updated=0;
+ const failed=[];
+ for(const {character,target,snapshot} of ready){
+  try{
+   await sync(connection,character.id,target,{bulk:true,snapshot});
+   if(target)updated++;else created++;
+  }catch(error){failed.push(character.name+' · '+error.message);}
+ }
+ await Dialog().prompt({
+  window:{title:'Campaign import results'},
+  content:`<p>${created} created, ${updated} updated, ${skipped.length} skipped, ${failed.length} failed.</p>`+
+   (skipped.length?'<p>Skipped</p>'+list(skipped):'')+
+   (failed.length?'<p>Failed</p>'+list(failed):''),
+  rejectClose:false
+ });
 }
 async function open(){
  if(busy)return;
@@ -55,13 +107,18 @@ async function open(){
  try{
   if(game.system.id!=='dnd5e'||game.system.version!=='6.1.2'||Number(game.release.generation)!==14)throw Error('This release targets Foundry V14 with D&D 5e 6.1.2.');
   const c=connection()||await connect();if(!c)return;
-  const {characters}=await request(c,'characters');
+  const {characters,campaigns=[]}=await request(c,'characters');
   if(!characters.length){ui.notifications.info('No characters available. You must own a character or be its campaign DM in Heroes on Tap.');return;}
-  const choice=await Dialog().input({window:{title:'Heroes on Tap'},content:`<p>Import or update a linked character. Changes flow only into Foundry.</p><label>Character<select name="id">${characters.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · Level ${esc(c.level)}</option>`).join('')}</select></label>`,ok:{label:'Continue'}});
+  const campaignOptions=campaigns.map(c=>`<option value="campaign:${esc(c.id)}">${esc(c.name)} · ${characters.filter(character=>character.campaignId===c.id).length} characters</option>`).join('');
+  const characterOptions=characters.map(c=>`<option value="character:${esc(c.id)}">${esc(c.name)} · Level ${esc(c.level)}</option>`).join('');
+  const choice=await Dialog().input({window:{title:'Heroes on Tap'},content:`<label>Import from Heroes<select name="id"><optgroup label="Individual characters">${characterOptions}</optgroup>${campaignOptions?'<optgroup label="Campaigns">'+campaignOptions+'</optgroup>':''}</select></label>`,ok:{label:'Continue'}});
   if(!choice)return;
-  const linked=game.actors.filter(a=>{const l=a.getFlag(MODULE,'link');return l?.server===c.server&&l.id===choice.id;});
-  if(linked.length>1)throw Error('Multiple linked actors found. Remove the extra actor’s Heroes on Tap link before updating.');
-  await sync(c,choice.id,linked[0]);
+  const separator=choice.id.indexOf(':');
+  const id=choice.id.slice(separator+1);
+  if(choice.id.startsWith('campaign:')){
+   const campaign=campaigns.find(c=>c.id===id);
+   if(campaign)await syncCampaign(c,campaign,characters);
+  }else await sync(c,id,linkedActor(c,id));
  }catch(e){ui.notifications.error(e.message);}finally{busy=false;}
 }
 Hooks.once('ready',()=>{
