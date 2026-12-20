@@ -3,16 +3,36 @@ const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;
 const Dialog=()=>foundry.applications.api.DialogV2;
 let busy=false;
 const storageKey=()=>MODULE+':'+game.world.id+':'+game.user.id;
-function connection(){try{return JSON.parse(sessionStorage.getItem(storageKey())||'null');}catch{return null;}}
+function storedConnection(store) {
+ try { return JSON.parse(store.getItem(storageKey()) || 'null'); }
+ catch { return null; }
+}
+function connection() {
+ return storedConnection(sessionStorage) || storedConnection(localStorage);
+}
+function forgetConnection() {
+ sessionStorage.removeItem(storageKey());
+ localStorage.removeItem(storageKey());
+}
 async function connect(){
  const saved=connection();
- const data=await Dialog().input({window:{title:'Connect Heroes on Tap'},content:`<p>In Heroes on Tap, open All characters → Connect Foundry and create a token for <strong>${esc(location.origin)}</strong>.</p><label>Heroes on Tap server URL<input name="server" type="url" required value="${esc(saved?.server||'')}"></label><label>Connection token<input name="token" type="password" required autocomplete="off"></label><p>The token stays in this browser tab until you disconnect or close the tab.</p>`,ok:{label:'Connect'}});
+ const remembered=Boolean(storedConnection(localStorage));
+ const data=await Dialog().input({window:{title:'Connect Heroes on Tap'},content:`<p>In Heroes on Tap, open All characters → Connect Foundry and create a token for <strong>${esc(location.origin)}</strong>.</p><label>Heroes on Tap server URL<input name="server" type="url" required value="${esc(saved?.server||'')}"></label><label>Connection token<input name="token" type="password" ${saved?'placeholder="Use saved token"':'required'} autocomplete="off"></label><label><input name="remember" type="checkbox" ${remembered?'checked':''}> Remember this connection on this browser</label><p>Use Remember on a browser you trust. Disconnect Heroes clears the saved connection.</p>`,ok:{label:'Connect'}});
  if(!data)return;
  const url=new URL(data.server);
  if(url.username||url.password||url.search||url.hash||!['https:','http:'].includes(url.protocol))throw Error('Enter an HTTP(S) server URL without credentials, query, or fragment.');
  if(url.protocol!=='https:'&&!['localhost','127.0.0.1','[::1]'].includes(url.hostname))throw Error('Use HTTPS for a remote Heroes on Tap server.');
- const c={server:url.href.replace(/\/$/,''),token:String(data.token).trim()};
- await request(c,'characters');sessionStorage.setItem(storageKey(),JSON.stringify(c));return c;
+ const server=url.href.replace(/\/$/,'');
+ const token=String(data.token || '').trim() || (saved?.server===server ? saved.token : '');
+ if (!token) throw Error('Enter a connection token for this server.');
+ const c={server,token};
+ await request(c,'characters');
+ const remember=data.remember===true || data.remember==='on';
+ const store=remember?localStorage:sessionStorage;
+ const other=remember?sessionStorage:localStorage;
+ store.setItem(storageKey(),JSON.stringify(c));
+ other.removeItem(storageKey());
+ return c;
 }
 async function request(c,path){
  let response;
@@ -122,7 +142,7 @@ async function open(){
  }catch(e){ui.notifications.error(e.message);}finally{busy=false;}
 }
 Hooks.once('ready',()=>{
- game.modules.get(MODULE).api={open,connect:async()=>{try{await connect();}catch(e){ui.notifications.error(e.message);}},disconnect:()=>{sessionStorage.removeItem(storageKey());ui.notifications.info('Heroes on Tap disconnected in this tab.');}};
+ game.modules.get(MODULE).api={open,connect:async()=>{try{await connect();}catch(e){ui.notifications.error(e.message);}},disconnect:()=>{forgetConnection();ui.notifications.info('Heroes on Tap disconnected in this browser.');}};
 });
 Hooks.on('renderActorDirectory',(app,html)=>{
  const root=html instanceof HTMLElement?html:html[0];if(!root||root.querySelector('[data-heroes-import]'))return;
