@@ -1,3 +1,7 @@
+# Version 0.2.3
+
+Declare verified Foundry VTT v14 compatibility in the module manifest.
+
 # Version 0.2.2
 
 Imports use themed Game-icons.net artwork for weapons, armor, spells, and abilities. Refreshing a linked actor keeps custom artwork already assigned in Foundry.
