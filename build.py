@@ -23,6 +23,9 @@ with zipfile.ZipFile(output / 'heroes-on-tap.zip', 'w', zipfile.ZIP_DEFLATED) as
     # Root-level manifest is the layout expected by Foundry's package installer.
     for name in ('module.json', 'module.js', 'sync.js'):
         archive.write(module / name, name)
+    for icon in sorted((module / 'icons').glob('*.svg')):
+        archive.write(icon, f'icons/{icon.name}')
+    archive.write(module / 'icons' / 'CREDITS.md', 'icons/CREDITS.md')
     for name in ('README.md', 'CHANGELOG.md'):
         archive.write(root / name, name)
 with zipfile.ZipFile(output / 'heroes-on-tap.zip') as archive:

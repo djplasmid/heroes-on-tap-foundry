@@ -1,3 +1,7 @@
+# Version 0.2.2
+
+Imports use themed Game-icons.net artwork for weapons, armor, spells, and abilities. Refreshing a linked actor keeps custom artwork already assigned in Foundry.
+
 # Version 0.2.1
 
 Choose **Remember this connection on this browser** to keep a Heroes connection across Foundry restarts. Disconnect Heroes removes the remembered connection.

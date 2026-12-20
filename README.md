@@ -1,5 +1,7 @@
 # Heroes on Tap for Foundry VTT
 
+The module bundles themed artwork from Game-icons.net. The release archive includes artist credits and the license in `icons/CREDITS.md`. [Artwork credits](https://github.com/djplasmid/heroes-on-tap-foundry/blob/main/heroes-on-tap/icons/CREDITS.md).
+
 Import and refresh characters from your self-hosted [Heroes on Tap](https://github.com/djplasmid/heroes-on-tap) server. Changes flow **only into Foundry**. No character edits are sent back to Heroes.
 
 Targets **Foundry V14 (build 371)** and **D&D 5e 6.1.2**. Live verification inside Foundry is pending; this is an initial release for testing.
